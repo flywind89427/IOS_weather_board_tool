@@ -1,0 +1,17 @@
+{
+  "city": "台北市中山區",
+  "temp": 18,
+  "feelsLike": 20,
+  "tempMax": 18,
+  "tempMin": 16,
+  "humidity": 94,
+  "precipProb": 68,
+  "precipProbMax": 97,
+  "code": 51,
+  "isDay": true,
+  "symbol": "cloud.drizzle.fill",
+  "label": "毛毛雨",
+  "observedAt": "2026-12-29T16:00",
+  "updatedAt": "2026-12-29 16:08",
+  "source": "Open-Meteo"
+}

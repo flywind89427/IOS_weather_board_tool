@@ -1,0 +1,46 @@
+name: Update weather
+
+on:
+  schedule:
+    # cron 是 UTC。排在每小時第 5 分鐘而不是整點：
+    # 整點是 GitHub Actions 排程最壅塞的時段，延遲會更明顯。
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+# 沒有這段，git push 會 403
+permissions:
+  contents: write
+
+# 手動觸發與排程撞在一起時，後來的取代進行中的
+concurrency:
+  group: update-weather
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 抓取天氣並產生 weather.json
+        env:
+          WEATHER_LAT: "25.0637"
+          WEATHER_LON: "121.5264"
+          WEATHER_CITY: "台北市中山區"
+          WEATHER_TZ: "Asia/Taipei"
+        # ubuntu-latest 已內建 python3，腳本只用標準函式庫，不需要 setup-python
+        run: python3 scripts/fetch_weather.py
+
+      - name: Commit & push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add weather.json
+          # 沒有變更時 git commit 會以非零結束碼結束並讓整個 job 失敗，
+          # 所以先用 --cached --quiet 判斷有沒有差異
+          if git diff --cached --quiet; then
+            echo "weather.json 沒有變化，略過 commit"
+          else
+            git commit -m "chore: update weather $(date -u +'%Y-%m-%dT%H:%MZ')"
+            git push
+          fi
