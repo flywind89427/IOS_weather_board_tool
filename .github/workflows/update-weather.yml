@@ -22,6 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 檢查 readme 的程式碼與檔案一致
+        # readme 內嵌了完整的小工具程式碼（手機上從 readme 複製貼進 Scriptable），
+        # 同一份內容存在兩個地方會漂移，所以每次執行都比對
+        run: python3 scripts/check_widget_sync.py
+
       - name: 抓取天氣並產生 weather.json
         env:
           WEATHER_LAT: "25.0637"
