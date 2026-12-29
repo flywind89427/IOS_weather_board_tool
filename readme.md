@@ -223,6 +223,316 @@ Script.complete();
 2. 加入小工具 → 找到 Scriptable → 選**矩形**（Accessory Rectangular）
 3. 點該小工具 → Script 選 `Weather`、When Interacting 選 Run Script
 
+## 附錄：方法 B — 跟著目前位置
+
+上面的小工具顯示的是 workflow `env` 裡寫死的那個座標，人在高雄也還是看台北市中山區。
+如果要的是「現在人在哪就顯示哪裡」，那條 Actions 的路就不需要了——
+手機自己定位、自己打 Open-Meteo 就好。
+
+兩者的差別：
+
+| | 方法 A（主流程） | 方法 B（本附錄） |
+| --- | --- | --- |
+| 地點 | workflow `env` 的固定座標 | 裝置目前位置 |
+| 需要這個 repo | 需要（讀 `weather.json`） | 不需要，腳本自給自足 |
+| 需要 GitHub Actions | 需要 | 不需要 |
+| 需要定位權限 | 不需要 | 需要 |
+| 天氣代碼對照表 | 在 `fetch_weather.py`，push 就生效 | 在腳本內，要改得回手機編輯 |
+| 無網路時 | 顯示上次成功的結果 | 顯示上次成功的結果 |
+| 無法定位時 | 不受影響 | 退回上次的座標，標示「上次位置」 |
+
+兩支腳本可以同時存在，在 Scriptable 裡取不同的 Name（例如 `Weather` 與 `WeatherHere`），
+鎖定畫面上放哪一支由小工具的 Script 欄位決定。
+
+### 定位的實際行為
+
+這幾點我沒有裝置可以驗證，依 iOS 與 Scriptable 的行為描述，實際以你測試為準：
+
+- **第一次執行會跳權限對話框。** 請在 Scriptable App 裡按 ▶ 先跑一次，
+  權限給完再放上鎖定畫面。小工具沒有前景可以彈對話框，沒授權就只會顯示失敗。
+- **權限請選「使用 App 期間」以上。** 小工具的刷新算不算「使用期間」由系統認定，
+  不穩的話改成「永遠」。
+- **位置更新得沒有那麼勤。** 小工具只在 iOS 決定重繪時才執行，所以剛下飛機不會立刻變。
+- 腳本用 `setAccuracyToHundredMeters()` 而不是最高精度，省電而且對天氣來說足夠。
+
+座標取到小數第 2 位（約 1 公里）後才送出，一方面天氣資料本來就是網格內插，
+再精細沒有意義，一方面可以讓反查地名的結果在同一區內重複使用，少打一次網路。
+
+### 腳本
+
+新增一支 script 貼進去，Name 設成 `WeatherHere`。不需要改任何一行——
+沒有網址要填，這是方法 B 跟方法 A 最明顯的差別。
+
+```javascript
+// Variables used by Scriptable.
+// These must be at the very top of the file. Comments below are OK.
+// icon-color: teal; icon-glyph: location-arrow;
+
+// 方法 B：在手機上直接抓天氣，跟著目前位置
+//
+// 不需要 GitHub Actions、不需要 weather.json、不需要這個 repo。
+// 整支腳本自己完成定位 → 反查地名 → 呼叫 Open-Meteo → 排版。
+//
+// 代價是天氣代碼對照表必須放在這裡（方法 A 是在伺服器端解析好），
+// 想改圖示就得回到手機編輯這支腳本。
+
+const API = "https://api.open-meteo.com/v1/forecast";
+const CACHE_FILE = "weather-b-cache.json";
+
+const NET_TIMEOUT = 10;       // 秒，網路請求
+const LOCATION_TIMEOUT = 6;   // 秒，定位。小工具的執行時間有限，不能無限等
+const COORD_DECIMALS = 2;     // 約 1 公里。避免走幾步就重新反查地名
+
+const fm = FileManager.local();
+const cachePath = fm.joinPath(fm.cacheDirectory(), CACHE_FILE);
+
+// WMO weather code → SF Symbol 與中文說明
+// 代碼 0–2 分日夜，值是 [白天, 夜間]
+const DAY_NIGHT = {
+  0: [["sun.max.fill", "moon.stars.fill"], "晴"],
+  1: [["sun.max.fill", "moon.stars.fill"], "大致晴朗"],
+  2: [["cloud.sun.fill", "cloud.moon.fill"], "局部多雲"],
+};
+
+const CODES = {
+  3: ["cloud.fill", "陰"],
+  45: ["cloud.fog.fill", "有霧"],
+  48: ["cloud.fog.fill", "霧淞"],
+  51: ["cloud.drizzle.fill", "毛毛雨"],
+  53: ["cloud.drizzle.fill", "毛毛雨"],
+  55: ["cloud.drizzle.fill", "密毛毛雨"],
+  56: ["cloud.sleet.fill", "凍毛雨"],
+  57: ["cloud.sleet.fill", "凍毛雨"],
+  61: ["cloud.rain.fill", "小雨"],
+  63: ["cloud.rain.fill", "中雨"],
+  65: ["cloud.heavyrain.fill", "大雨"],
+  66: ["cloud.sleet.fill", "凍雨"],
+  67: ["cloud.sleet.fill", "凍雨"],
+  71: ["cloud.snow.fill", "小雪"],
+  73: ["cloud.snow.fill", "中雪"],
+  75: ["cloud.snow.fill", "大雪"],
+  77: ["cloud.snow.fill", "雪珠"],
+  80: ["cloud.rain.fill", "陣雨"],
+  81: ["cloud.rain.fill", "陣雨"],
+  82: ["cloud.heavyrain.fill", "強陣雨"],
+  85: ["cloud.snow.fill", "陣雪"],
+  86: ["cloud.snow.fill", "強陣雪"],
+  95: ["cloud.bolt.rain.fill", "雷雨"],
+  96: ["cloud.bolt.rain.fill", "雷雨帶冰雹"],
+  99: ["cloud.bolt.rain.fill", "強雷雨帶冰雹"],
+};
+
+function describe(code, isDay) {
+  if (code in DAY_NIGHT) {
+    const [[day, night], label] = DAY_NIGHT[code];
+    return [isDay ? day : night, label];
+  }
+  if (code in CODES) return CODES[code];
+  return ["questionmark.circle", `未知天氣（${code}）`];
+}
+
+/** Location.current() 沒有逾時參數，小工具又不能無限等，所以自己賽跑 */
+function withTimeout(promise, seconds, message) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      Timer.schedule(seconds * 1000, false, () => reject(new Error(message)))
+    ),
+  ]);
+}
+
+function readCache() {
+  if (!fm.fileExists(cachePath)) return null;
+  try {
+    return JSON.parse(fm.readString(cachePath));
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeCache(data) {
+  try {
+    fm.writeString(cachePath, JSON.stringify(data));
+  } catch (_) {
+    // 寫不進去不影響這次顯示
+  }
+}
+
+/** 取定位；拿不到就退回快取裡上一次的座標 */
+async function getCoords(cache) {
+  try {
+    Location.setAccuracyToHundredMeters();
+    const loc = await withTimeout(Location.current(), LOCATION_TIMEOUT, "定位逾時");
+    return {
+      lat: Number(loc.latitude.toFixed(COORD_DECIMALS)),
+      lon: Number(loc.longitude.toFixed(COORD_DECIMALS)),
+      fromCache: false,
+    };
+  } catch (error) {
+    if (cache && cache.lat != null) {
+      return { lat: cache.lat, lon: cache.lon, fromCache: true };
+    }
+    throw error;
+  }
+}
+
+/** 反查地名。這是額外一次網路請求，所以同座標就沿用快取的結果 */
+async function getPlaceName(lat, lon, cache) {
+  if (cache && cache.lat === lat && cache.lon === lon && cache.city) {
+    return cache.city;
+  }
+  try {
+    const places = await withTimeout(
+      Location.reverseGeocode(lat, lon, "zh-TW"),
+      NET_TIMEOUT,
+      "反查地名逾時"
+    );
+    const place = places && places[0];
+    if (!place) return `${lat}, ${lon}`;
+    const area = place.subLocality || place.locality || place.administrativeArea;
+    const city = place.locality && place.subLocality ? place.locality : "";
+    return `${city}${area || ""}` || `${lat}, ${lon}`;
+  } catch (_) {
+    return (cache && cache.city) || `${lat}, ${lon}`;
+  }
+}
+
+async function fetchWeather(lat, lon) {
+  const params = [
+    `latitude=${lat}`,
+    `longitude=${lon}`,
+    "current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day",
+    "hourly=precipitation_probability",
+    "daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+    "timezone=auto",
+    "forecast_days=1",
+  ].join("&");
+
+  const request = new Request(`${API}?${params}`);
+  request.timeoutInterval = NET_TIMEOUT;
+  const data = await request.loadJSON();
+  if (!data || !data.current) throw new Error("回應格式不符");
+
+  // current 沒有降雨機率欄位（只有 precipitation 的毫米數），
+  // 所以從 hourly 取當前小時。current.time 可能是 16:15 這種 15 分鐘刻度，
+  // 截到小時才對得上 hourly 的鍵。
+  const hourKey = `${data.current.time.slice(0, 13)}:00`;
+  const index = data.hourly.time.indexOf(hourKey);
+  const hourly = index >= 0 ? data.hourly.precipitation_probability[index] : null;
+  const dailyMax = data.daily.precipitation_probability_max[0];
+
+  const isDay = data.current.is_day === 1;
+  const code = data.current.weather_code;
+  const [symbol, label] = describe(code, isDay);
+
+  return {
+    temp: Math.round(data.current.temperature_2m),
+    tempMax: Math.round(data.daily.temperature_2m_max[0]),
+    tempMin: Math.round(data.daily.temperature_2m_min[0]),
+    precipProb: hourly != null ? hourly : dailyMax,
+    symbol,
+    label,
+    observedAt: data.current.time,
+  };
+}
+
+function symbolImage(name, size) {
+  const symbol = SFSymbol.named(name) || SFSymbol.named("thermometer.medium");
+  symbol.applyFont(Font.systemFont(size));
+  return symbol.image;
+}
+
+function buildWidget(weather, city, notes) {
+  const widget = new ListWidget();
+  // 鎖定畫面的 accessory 小工具由系統統一上色，設顏色多半不生效，
+  // 版面只靠字級與間距分層次
+  widget.setPadding(2, 4, 2, 4);
+
+  if (!weather) {
+    const title = widget.addText("天氣讀取失敗");
+    title.font = Font.boldSystemFont(13);
+    const hint = widget.addText(notes || "檢查網路與定位權限");
+    hint.font = Font.systemFont(10);
+    hint.textOpacity = 0.7;
+    hint.lineLimit = 2;
+    return widget;
+  }
+
+  const top = widget.addStack();
+  top.centerAlignContent();
+  top.addImage(symbolImage(weather.symbol, 14)).imageSize = new Size(16, 16);
+  top.addSpacer(4);
+  const temp = top.addText(`${weather.temp}°`);
+  temp.font = Font.boldSystemFont(17);
+  top.addSpacer(5);
+  const place = top.addText(city);
+  place.font = Font.systemFont(11);
+  place.lineLimit = 1;
+  top.addSpacer();
+
+  widget.addSpacer(2);
+
+  const mid = widget.addText(
+    `${weather.label}　降雨 ${weather.precipProb}%　${weather.tempMin}–${weather.tempMax}°`
+  );
+  mid.font = Font.systemFont(11);
+  mid.lineLimit = 1;
+
+  widget.addSpacer(1);
+
+  const observed = (weather.observedAt || "").slice(11, 16);
+  const footer = widget.addText(notes ? `${observed}・${notes}` : `${observed} 更新`);
+  footer.font = Font.systemFont(9);
+  footer.textOpacity = 0.6;
+  footer.lineLimit = 1;
+
+  return widget;
+}
+
+// ---- 主流程 ----
+const cache = readCache();
+let weather = null;
+let city = "";
+let notes = "";
+
+try {
+  const coords = await getCoords(cache);
+  if (coords.fromCache) notes = "上次位置";
+
+  city = await getPlaceName(coords.lat, coords.lon, cache);
+  weather = await fetchWeather(coords.lat, coords.lon);
+
+  writeCache({ ...coords, city, weather, savedAt: Date.now() });
+} catch (error) {
+  if (cache && cache.weather) {
+    weather = cache.weather;
+    city = cache.city || "";
+    notes = "離線快取";
+  } else {
+    notes = String(error.message || error).slice(0, 40);
+  }
+}
+
+const widget = buildWidget(weather, city, notes);
+
+if (config.runsInWidget) {
+  Script.setWidget(widget);
+} else {
+  await widget.presentAccessoryRectangular();
+}
+
+Script.complete();
+```
+
+這一段刻意只放在 readme，沒有對應的 `.js` 檔，所以也不在 CI 的一致性檢查裡。
+只有一份就不會有兩份不同步的問題。
+
+### 定位逾時為什麼要自己做
+
+`Location.current()` 沒有逾時參數，拿不到定位時它會一直等。小工具的執行時間由系統限制，
+等到被系統中止的話畫面是空的，連錯誤訊息都沒有。所以腳本用 `Promise.race()`
+把它跟一個 `Timer.schedule` 的計時器賽跑，6 秒拿不到就走快取座標那條路。
+
 ## 已知限制
 
 這幾項都是架構本身的性質，不是設定錯誤。
