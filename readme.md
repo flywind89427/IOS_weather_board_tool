@@ -1,20 +1,36 @@
 # iPhone 鎖定畫面天氣小工具
 
-GitHub Actions 每小時抓一次 Open-Meteo，把結果寫成 `weather.json` 推回這個 repo；
-iPhone 上的 Scriptable 小工具讀那份 JSON 顯示在鎖定畫面。
+在 iPhone 鎖定畫面顯示天氣，用 Scriptable 執行。不需要 API 金鑰，也不需要自己的伺服器。
 
-全程不需要 API 金鑰，也不需要自己的伺服器——Actions 當排程器、repo 當資料儲存、
-GitHub Raw 當 CDN。
+repo 裡有兩條路，差別在天氣資料從哪來、以及由誰決定地點。
+
+**方法 B（建議）** — 小工具自己定位、自己打 Open-Meteo。資料是當下的，地點跟著人走。
+需要定位權限。見〈方法 B〉一節。
 
 ```
 Open-Meteo API
-      │  每小時（cron）
-      ▼
-GitHub Actions ──► weather.json ──► raw.githubusercontent.com
-                     （commit 回 repo）              │
-                                                     ▼
-                                          Scriptable 小工具（鎖定畫面）
+      ▲
+      │  小工具直接請求（約 1.1 秒）
+iPhone（定位 → 反查地名 → 抓天氣 → 排版）
 ```
+
+**方法 A** — GitHub Actions 定時抓一個固定座標，寫成 `weather.json` 推回 repo，
+小工具讀那份 JSON。不需要定位權限，手機端也不必跑對照表，但資料有多新取決於
+GitHub 的排程。見〈設定步驟〉。
+
+```
+Open-Meteo API
+      │  GitHub Actions（cron）
+      ▼
+weather.json ──► raw.githubusercontent.com ──► Scriptable 小工具
+（commit 回 repo）
+```
+
+原本只有方法 A。2026-12-30 實測 GitHub 的 `schedule` 在 24.4 小時內只觸發 3 次
+（24 個時段、命中率 12%、平均間隔 488 分鐘），鎖定畫面上的資料會落後好幾小時，
+所以補上方法 B 並改列為建議。數字與原因見〈已知限制〉。
+
+兩支腳本可以並存：方法 B 當主力，方法 A 當不給定位權限時的備援。
 
 ## 檔案結構
 
@@ -22,8 +38,8 @@ GitHub Actions ──► weather.json ──► raw.githubusercontent.com
 .
 ├── .github/workflows/update-weather.yml   排程、抓取、commit & push
 ├── scripts/fetch_weather.py               呼叫 API、整理成 weather.json
-├── widget/weather-widget.js               貼進 Scriptable 的程式
-├── weather.json                           Actions 產生，不需手改
+├── widget/weather-widget.js               方法 A 的小工具程式（貼進 Scriptable）
+├── weather.json                           方法 A 的資料，Actions 產生，不需手改
 └── readme.md
 ```
 
@@ -223,15 +239,15 @@ Script.complete();
 2. 加入小工具 → 找到 Scriptable → 選**矩形**（Accessory Rectangular）
 3. 點該小工具 → Script 選 `Weather`、When Interacting 選 Run Script
 
-## 附錄：方法 B — 跟著目前位置
+## 方法 B — 跟著目前位置
 
-上面的小工具顯示的是 workflow `env` 裡寫死的那個座標，人在高雄也還是看台北市中山區。
-如果要的是「現在人在哪就顯示哪裡」，那條 Actions 的路就不需要了——
-手機自己定位、自己打 Open-Meteo 就好。
+方法 A 的小工具顯示的是 workflow `env` 裡寫死的那個座標，人在高雄也還是看台北市中山區，
+而且資料新不新要看 GitHub 的排程臉色。方法 B 把這兩件事一起解決：手機自己定位、
+自己打 Open-Meteo，不經過 Actions 也不經過這個 repo。
 
 兩者的差別：
 
-| | 方法 A（主流程） | 方法 B（本附錄） |
+| | 方法 A | 方法 B |
 | --- | --- | --- |
 | 地點 | workflow `env` 的固定座標 | 裝置目前位置 |
 | 需要這個 repo | 需要（讀 `weather.json`） | 不需要，腳本自給自足 |
@@ -240,6 +256,9 @@ Script.complete();
 | 天氣代碼對照表 | 在 `fetch_weather.py`，push 就生效 | 在腳本內，要改得回手機編輯 |
 | 無網路時 | 顯示上次成功的結果 | 顯示上次成功的結果 |
 | 無法定位時 | 不受影響 | 退回上次的座標，標示「上次位置」 |
+| 資料新鮮度 | 排程遲到 + iOS 重繪節流（兩層）| 只有 iOS 重繪節流（一層）|
+| 實測資料落後 | 平均 488 分鐘 | 無，當場抓 |
+| 單次取得耗時 | 約 180ms（Fastly 亞洲節點）| 約 1.1 秒（Open-Meteo 在德國，RTT 234ms）|
 
 兩支腳本可以同時存在，在 Scriptable 裡取不同的 Name（例如 `Weather` 與 `WeatherHere`），
 鎖定畫面上放哪一支由小工具的 Script 欄位決定。
@@ -537,9 +556,27 @@ Script.complete();
 
 這幾項都是架構本身的性質，不是設定錯誤。
 
-**排程不準時。** GitHub Actions 的 `schedule` 是「不早於」而非「準時」，尖峰時段
-延遲十幾分鐘很常見，高載時整次跳過也可能發生。workflow 排在每小時第 5 分鐘
-而不是整點，就是為了避開最壅塞的時段。要準時只能自己架排程器。
+**排程大多不會被執行。** 這是方法 A 最大的問題，而且比「延遲」嚴重得多。
+2026-12-30 實測（workflow 上線後 24.4 小時，cron 當時是每小時第 5 分）：
+
+| 項目 | 實測值 |
+| --- | --- |
+| 應觸發時段 | 24 次 |
+| 實際觸發 | 3 次 |
+| 命中率 | 12% |
+| 平均實際間隔 | 488 分鐘 |
+| 有觸發時的遲到 | 14 - 55 分鐘 |
+
+三次執行全部 `success`，cron 運算式與時區解讀也都正確（三次都對得上 `:05` 時段），
+所以不是設定問題。免費 public repo 的 `schedule` 在 GitHub 的排程佇列裡優先級最低，
+負載高就丟棄，不補跑，也沒有 SLA。
+
+cron 已改成 `*/15` 當作實驗——GitHub 沒有文件說明丟棄是「每個時段各自算機率」
+（那麼時段變 4 倍、命中數會跟著變多）還是「每個 repo 每天就給這麼多次」
+（那麼怎麼調都一樣）。15 分鐘是下限，Open-Meteo 的資料本身就是 15 分鐘一格。
+
+要真正準時只有兩條路：外部排程器打 `workflow_dispatch`（但 PAT 得放到第三方服務），
+或者改用方法 B 直接繞過排程。
 
 **Public repo 連續 60 天沒有活動，排程會被自動停用。** GitHub 的節省資源機制，
 會寄信通知，要去 Actions 分頁手動重新啟用。每小時的 commit 本身就算活動，
