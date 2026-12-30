@@ -1,7 +1,7 @@
 {
   "city": "台北市中山區",
   "temp": 15,
-  "feelsLike": 17,
+  "feelsLike": 16,
   "tempMax": 23,
   "tempMin": 15,
   "humidity": 100,
@@ -11,7 +11,7 @@
   "isDay": false,
   "symbol": "cloud.fog.fill",
   "label": "有霧",
-  "observedAt": "2026-12-31T04:00",
-  "updatedAt": "2026-12-31 04:10",
+  "observedAt": "2026-12-31T06:15",
+  "updatedAt": "2026-12-31 06:28",
   "source": "Open-Meteo"
 }
