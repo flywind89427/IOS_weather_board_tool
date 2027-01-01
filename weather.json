@@ -1,17 +1,17 @@
 {
   "city": "台北市中山區",
-  "temp": 13,
-  "feelsLike": 12,
+  "temp": 12,
+  "feelsLike": 9,
   "tempMax": 17,
   "tempMin": 12,
-  "humidity": 80,
-  "precipProb": 29,
+  "humidity": 65,
+  "precipProb": 0,
   "precipProbMax": 100,
   "code": 3,
   "isDay": true,
   "symbol": "cloud.fill",
   "label": "陰",
-  "observedAt": "2027-01-01T08:15",
-  "updatedAt": "2027-01-01 08:17",
+  "observedAt": "2027-01-01T16:00",
+  "updatedAt": "2027-01-01 16:03",
   "source": "Open-Meteo"
 }
